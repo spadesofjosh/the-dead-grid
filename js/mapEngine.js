@@ -1,8 +1,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import { MAP_CONFIG, TILES_X, TILES_Y, latLonToWorld } from "./config.js";
-import { FACTIONS, LANDMARKS } from "./factions.js";
-import { HexGrid, HEX_DIRS } from "./tileGrid.js";
+import { FACTIONS } from "./factions.js";
+import { TOWNS } from "./towns.js";
+import { HexGrid } from "./tileGrid.js";
 
 export class MapEngine {
   constructor(container, labelsLayer) {
@@ -11,6 +12,7 @@ export class MapEngine {
     this.grid = new HexGrid();
 
     this.layerMode = "political";
+    this.dayOfYear = 315; // Start in mid-November (Nov 11, 2042)
     this.options = {
       showGrid: true,
       showLandmarks: true,
@@ -36,14 +38,15 @@ export class MapEngine {
     onProgress?.(35, "Streaming high-resolution Esri satellite imagery...");
     await this.loadSatellite(onProgress);
 
-    onProgress?.(82, "Generating internal regional tiles & climate grid...");
+    onProgress?.(82, "Generating internal tiles, towns & resource belts...");
     this.grid.buildFromDEM((wx, wz) => this.sampleElevation(wx, wz));
 
-    onProgress?.(90, "Constructing 3D topography mesh & border shaders...");
+    onProgress?.(90, "Building 3D topography, seasonal lighting & structures...");
     this.createOverlayCanvas();
     this.buildTerrainMesh();
-    this.buildLandmarkModels();
+    this.buildLandmarkAndTownModels();
     this.buildMapLabels();
+    this.setDayOfYear(this.dayOfYear);
     this.redrawOverlay();
 
     this.bindInputs();
@@ -56,7 +59,7 @@ export class MapEngine {
 
   setupScene() {
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x071019);
+    this.scene.background = new THREE.Color(0x091624);
 
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
@@ -67,12 +70,11 @@ export class MapEngine {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.container.appendChild(this.renderer.domElement);
 
-    // Strategy-game controls: Left = Pan, Right = Rotate/Tilt, Wheel = Zoom
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.controls.dampingFactor = 0.08;
     this.controls.screenSpacePanning = false;
-    this.controls.minDistance = 26;
+    this.controls.minDistance = 24;
     this.controls.maxDistance = 540;
     this.controls.minPolarAngle = 0.22;
     this.controls.maxPolarAngle = 1.18;
@@ -82,11 +84,11 @@ export class MapEngine {
       RIGHT: THREE.MOUSE.ROTATE,
     };
 
-    // Lighting for 3D landmark models
-    this.scene.add(new THREE.AmbientLight(0xbcd3eb, 0.75));
-    const sun = new THREE.DirectionalLight(0xfff1d6, 1.35);
-    sun.position.set(180, 260, 140);
-    this.scene.add(sun);
+    this.ambientLight = new THREE.AmbientLight(0xd4e4f7, 1.05);
+    this.scene.add(this.ambientLight);
+    this.sunLight = new THREE.DirectionalLight(0xfff4df, 1.5);
+    this.sunLight.position.set(180, 260, 140);
+    this.scene.add(this.sunLight);
 
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
@@ -119,9 +121,7 @@ export class MapEngine {
     const jobs = [];
     for (let dy = 0; dy < TILES_Y; dy++) {
       for (let dx = 0; dx < TILES_X; dx++) {
-        const tx = MAP_CONFIG.tileXMin + dx;
-        const ty = MAP_CONFIG.tileYMin + dy;
-        jobs.push({ dx, dy, url: MAP_CONFIG.demUrl(z, tx, ty) });
+        jobs.push({ dx, dy, url: MAP_CONFIG.demUrl(z, MAP_CONFIG.tileXMin + dx, MAP_CONFIG.tileYMin + dy) });
       }
     }
 
@@ -138,7 +138,6 @@ export class MapEngine {
     const imgData = ctx.getImageData(0, 0, w, h).data;
     this.elevArray = new Float32Array(w * h);
 
-    // Pack decoded height + crisp land mask + ocean depth into a DataTexture for artifact-free GLSL shading
     const packed = new Uint8Array(w * h * 4);
     for (let i = 0; i < w * h; i++) {
       const r = imgData[i * 4];
@@ -175,21 +174,16 @@ export class MapEngine {
     canvas.width = nx * 256;
     canvas.height = ny * 256;
     const ctx = canvas.getContext("2d");
-    ctx.fillStyle = "#0e2236";
+    ctx.fillStyle = "#102840";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
     const jobs = [];
     for (let dy = 0; dy < ny; dy++) {
       for (let dx = 0; dx < nx; dx++) {
-        jobs.push({
-          dx,
-          dy,
-          url: MAP_CONFIG.satUrl(MAP_CONFIG.satZoom, startX + dx, startY + dy),
-        });
+        jobs.push({ dx, dy, url: MAP_CONFIG.satUrl(MAP_CONFIG.satZoom, startX + dx, startY + dy) });
       }
     }
 
-    // Batch requests 16 at a time to keep loading brisk without throttling
     const batchSize = 16;
     let done = 0;
     for (let i = 0; i < jobs.length; i += batchSize) {
@@ -201,19 +195,15 @@ export class MapEngine {
           done++;
         })
       );
-      onProgress?.(
-        35 + (done / jobs.length) * 46,
-        `Stitching satellite imagery (${done}/${jobs.length})...`
-      );
+      onProgress?.(35 + (done / jobs.length) * 46, `Stitching satellite imagery (${done}/${jobs.length})...`);
     }
 
+    // Keep default NoColorSpace so ShaderMaterial receives true sRGB directly (fixes dark crushed map!)
     this.satTex = new THREE.CanvasTexture(canvas);
     this.satTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
-    this.satTex.colorSpace = THREE.SRGBColorSpace;
     this.satTex.needsUpdate = true;
   }
 
-  /** Sample exact elevation in meters at any 3D world (wx, wz) */
   sampleElevation(wx, wz) {
     const u = wx / MAP_CONFIG.worldWidth + 0.5;
     const v = wz / MAP_CONFIG.worldHeight + 0.5;
@@ -252,8 +242,7 @@ export class MapEngine {
     for (let i = 0; i < pos.count; i++) {
       const wx = pos.getX(i);
       const wz = pos.getZ(i);
-      const elev = this.sampleElevation(wx, wz);
-      pos.setY(i, this.worldYForElevation(elev));
+      pos.setY(i, this.worldYForElevation(this.sampleElevation(wx, wz)));
     }
     geo.computeVertexNormals();
 
@@ -264,6 +253,12 @@ export class MapEngine {
       uOverlayStrength: { value: 1.0 },
       uShowFog: { value: 1.0 },
       uTexel: { value: new THREE.Vector2(1 / this.demW, 1 / this.demH) },
+      // Dynamic Seasonal Lighting & Weather Uniforms
+      uSunDir: { value: new THREE.Vector3(0.55, 0.78, 0.35).normalize() },
+      uSunColor: { value: new THREE.Color(1.0, 0.96, 0.9) },
+      uBrightness: { value: 1.25 },
+      uWinterFactor: { value: 0.45 },
+      uAutumnFactor: { value: 0.25 },
     };
 
     const mat = new THREE.ShaderMaterial({
@@ -282,9 +277,15 @@ export class MapEngine {
         uniform float uOverlayStrength;
         uniform float uShowFog;
         uniform vec2 uTexel;
+
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform float uBrightness;
+        uniform float uWinterFactor;
+        uniform float uAutumnFactor;
+
         varying vec2 vUv;
 
-        // Simple value noise for organic outer Fog of War edge
         float hash(vec2 p) {
           return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
         }
@@ -306,46 +307,65 @@ export class MapEngine {
           float isLand = smoothstep(0.35, 0.65, hData.g);
           float depth = hData.b;
 
-          // Compute crisp topographic hillshade from packed heightmap
+          // Brighten raw satellite base gently so deep boreal forests show lush topographic detail
+          vec3 satLifted = pow(max(sat, vec3(0.001)), vec3(0.86)) * 1.18;
+
+          // Topographic hillshade driven by dynamic seasonal sun direction
           float hL = texture2D(uHeightTex, vUv - vec2(uTexel.x, 0.0)).r;
           float hR = texture2D(uHeightTex, vUv + vec2(uTexel.x, 0.0)).r;
           float hD = texture2D(uHeightTex, vUv - vec2(0.0, uTexel.y)).r;
           float hU = texture2D(uHeightTex, vUv + vec2(0.0, uTexel.y)).r;
 
-          vec3 normal = normalize(vec3((hL - hR) * 14.0, 1.0, (hD - hU) * 14.0));
-          vec3 sunDir = normalize(vec3(0.55, 0.78, 0.35));
-          float shade = clamp(dot(normal, sunDir), 0.32, 1.25);
+          vec3 normal = normalize(vec3((hL - hR) * 15.0, 1.0, (hD - hU) * 15.0));
+          float ndl = max(dot(normal, normalize(uSunDir)), 0.0);
+          float shade = (0.58 + ndl * 0.68) * uBrightness;
 
-          // Enhance ocean bathymetry & subtle cold Atlantic tone
-          vec3 deepOcean = vec3(0.04, 0.10, 0.17);
-          vec3 oceanCol = mix(sat * vec3(0.75, 0.85, 0.96), deepOcean, clamp(depth * 0.75 + 0.15, 0.0, 0.82));
-          vec3 landCol = sat * shade;
+          // Subtle autumn warmth in temperate latitudes
+          float nPatch = noise(vUv * 18.0) * 0.14 + noise(vUv * 42.0) * 0.06;
+          float temperateMask = (1.0 - smoothstep(0.45, 0.72, vUv.y)) * isLand;
+          vec3 autumnTint = vec3(1.14, 0.96, 0.76);
+          vec3 landBase = mix(satLifted, satLifted * autumnTint, uAutumnFactor * temperateMask * 0.65);
 
-          // Subtle coastal shoreline rim
+          // Dynamic seasonal snow sweep (north-to-south + high elevations first)
+          float snowScore = uWinterFactor * 1.12 + (vUv.y - 0.48) * 0.62 + h * 0.58 + nPatch;
+          float snowMask = smoothstep(0.68, 0.98, snowScore) * isLand;
+          vec3 snowAlbedo = vec3(0.78, 0.84, 0.90);
+          landBase = mix(landBase, snowAlbedo, snowMask * 0.72);
+
+          vec3 landCol = landBase * shade * uSunColor;
+
+          // Rich North Atlantic bathymetry + subtle winter sea-ice sheen in northern coastal waters
+          vec3 deepOcean = vec3(0.07, 0.17, 0.29);
+          vec3 shallowOcean = satLifted * vec3(0.78, 0.92, 1.06);
+          vec3 oceanCol = mix(shallowOcean, deepOcean, clamp(depth * 0.68 + 0.14, 0.0, 0.78)) * (0.78 + 0.30 * uBrightness);
+
+          float iceScore = uWinterFactor * 1.05 + (vUv.y - 0.55) * 0.75 + (1.0 - depth) * 0.25 + nPatch * 0.8;
+          float seaIce = smoothstep(0.95, 1.28, iceScore) * (1.0 - isLand);
+          oceanCol = mix(oceanCol, vec3(0.60, 0.72, 0.82), seaIce * 0.55);
+
+          // Crisp shoreline highlight
           float coastEdge = abs(isLand - 0.5);
-          float shoreGlow = (1.0 - smoothstep(0.0, 0.48, coastEdge)) * 0.16;
+          float shoreGlow = (1.0 - smoothstep(0.0, 0.48, coastEdge)) * 0.18;
+          vec3 baseCol = mix(oceanCol, landCol, isLand) + vec3(shoreGlow * 0.65, shoreGlow * 0.85, shoreGlow);
 
-          vec3 baseCol = mix(oceanCol, landCol, isLand) + vec3(shoreGlow * 0.6, shoreGlow * 0.8, shoreGlow);
-
-          // Blend political/data overlay strictly onto land pixels (zero bleed into sea!)
+          // Blend political/data overlay strictly onto land pixels
           vec4 ov = texture2D(uOverlayTex, vUv);
           float ovAlpha = ov.a * uOverlayStrength * isLand;
           vec3 col = mix(baseCol, ov.rgb, ovAlpha);
 
-          // Organic outer Fog of War fading smoothly beyond western Quebec, Maine & deep Atlantic
+          // Organic outer Fog of War
           if (uShowFog > 0.5) {
             float n = noise(vUv * 12.0) * 0.045 + noise(vUv * 28.0) * 0.02;
             float fogW = 1.0 - smoothstep(0.04 + n, 0.22 + n, vUv.x);
             float fogS = 1.0 - smoothstep(0.03 + n, 0.18 + n, vUv.y);
             float fogE = smoothstep(0.88 - n, 0.99 - n, vUv.x);
             float fogN = smoothstep(0.90 - n, 0.99 - n, vUv.y);
-            float fog = clamp(max(max(fogW, fogS), max(fogE * 0.7, fogN * 0.75)), 0.0, 0.94);
-
-            vec3 fogColor = vec3(0.07, 0.10, 0.14);
+            float fog = clamp(max(max(fogW, fogS), max(fogE * 0.7, fogN * 0.75)), 0.0, 0.93);
+            vec3 fogColor = vec3(0.08, 0.12, 0.17);
             col = mix(col, fogColor, fog);
           }
 
-          gl_FragColor = vec4(col, 1.0);
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
         }
       `,
     });
@@ -354,7 +374,45 @@ export class MapEngine {
     this.scene.add(this.terrainMesh);
   }
 
-  /** Draw political fills, crisp faction borders, hex grid & highlights to overlay texture */
+  /** Update dynamic sunlight, brightness, snow cover & autumn color for day of year (1-365) */
+  setDayOfYear(day) {
+    this.dayOfYear = ((day - 1) % 365 + 365) % 365 + 1;
+    const rad = ((this.dayOfYear - 35) / 365) * Math.PI * 2; // Peak winter ~Feb 4
+    const winterFactor = 0.5 + 0.5 * Math.cos(rad); // 1 = Feb, 0 = Aug
+    const summerFactor = 1.0 - winterFactor;
+
+    // Autumn peaks around Oct 12 (day 285)
+    const autDist = Math.abs(this.dayOfYear - 285);
+    const autumnFactor = Math.max(0, 1 - autDist / 52);
+
+    // Sun altitude shifts high in summer, crisp low southern angle in winter
+    const sunY = 0.46 + summerFactor * 0.48;
+    const sunZ = 0.68 - summerFactor * 0.42;
+    const sunX = 0.42 + autumnFactor * 0.28;
+    const sunDir = new THREE.Vector3(sunX, sunY, sunZ).normalize();
+
+    // Brightness stays vivid & readable year-round, brighter in summer, crisper cool tone in winter
+    const brightness = 0.94 + summerFactor * 0.34 - autumnFactor * 0.06;
+
+    const r = 0.96 + summerFactor * 0.08 + autumnFactor * 0.12;
+    const g = 1.00 + summerFactor * 0.06 - autumnFactor * 0.04;
+    const b = 1.08 - summerFactor * 0.04 - autumnFactor * 0.16;
+
+    if (this.terrainUniforms) {
+      this.terrainUniforms.uSunDir.value.copy(sunDir);
+      this.terrainUniforms.uSunColor.value.setRGB(r, g, b);
+      this.terrainUniforms.uBrightness.value = brightness;
+      this.terrainUniforms.uWinterFactor.value = winterFactor;
+      this.terrainUniforms.uAutumnFactor.value = autumnFactor;
+    }
+
+    // Match 3D structure lighting to terrain
+    this.sunLight.position.copy(sunDir).multiplyScalar(320);
+    this.sunLight.color.setRGB(Math.min(1, r), Math.min(1, g), Math.min(1, b));
+    this.sunLight.intensity = 1.15 + summerFactor * 0.55;
+    this.ambientLight.intensity = 0.82 + summerFactor * 0.32;
+  }
+
   redrawOverlay() {
     const ctx = this.overlayCtx;
     const W = this.overlayCanvas.width;
@@ -374,19 +432,18 @@ export class MapEngine {
     const toCX = (wx) => (wx + MAP_CONFIG.worldWidth / 2) * sx;
     const toCY = (wz) => (wz + MAP_CONFIG.worldHeight / 2) * sy;
 
-    // Helper: 6 corner vertices of a pointy-top hex in canvas coords
     const hexCorners = (tile) => {
       const pts = [];
       for (let i = 0; i < 6; i++) {
         const ang = (Math.PI / 180) * (60 * i - 30);
-        const wx = tile.x + this.grid.radius * Math.cos(ang);
-        const wz = tile.z + this.grid.radius * Math.sin(ang);
-        pts.push([toCX(wx), toCY(wz)]);
+        pts.push([
+          toCX(tile.x + this.grid.radius * Math.cos(ang)),
+          toCY(tile.z + this.grid.radius * Math.sin(ang)),
+        ]);
       }
       return pts;
     };
 
-    // Pass 1: Tile interior fills
     for (const tile of this.grid.tiles) {
       if (tile.isOuterFog) continue;
       const pts = hexCorners(tile);
@@ -400,19 +457,17 @@ export class MapEngine {
         ctx.fill();
       }
 
-      // Subtle internal tile grid
       if (this.options.showGrid) {
         ctx.beginPath();
         ctx.moveTo(pts[0][0], pts[0][1]);
         for (let i = 1; i < 6; i++) ctx.lineTo(pts[i][0], pts[i][1]);
         ctx.closePath();
-        ctx.strokeStyle = "rgba(220, 238, 255, 0.14)";
+        ctx.strokeStyle = "rgba(235, 246, 255, 0.16)";
         ctx.lineWidth = 1.1;
         ctx.stroke();
       }
     }
 
-    // Pass 2: Bold political faction borders
     if (this.layerMode === "political") {
       ctx.lineCap = "round";
       for (const tile of this.grid.tiles) {
@@ -424,11 +479,9 @@ export class MapEngine {
         for (let dir = 0; dir < 6; dir++) {
           const nb = neighbors[dir];
           if (!nb || nb.dynamic.owner !== tile.dynamic.owner) {
-            const p1 = pts[dir];
-            const p2 = pts[(dir + 1) % 6];
             ctx.beginPath();
-            ctx.moveTo(p1[0], p1[1]);
-            ctx.lineTo(p2[0], p2[1]);
+            ctx.moveTo(pts[dir][0], pts[dir][1]);
+            ctx.lineTo(pts[(dir + 1) % 6][0], pts[(dir + 1) % 6][1]);
             ctx.strokeStyle = faction.color;
             ctx.lineWidth = 4.2;
             ctx.stroke();
@@ -437,7 +490,6 @@ export class MapEngine {
       }
     }
 
-    // Pass 3: Hover & Selection highlights
     const drawHighlight = (tile, stroke, fill, width) => {
       if (!tile) return;
       const pts = hexCorners(tile);
@@ -452,7 +504,7 @@ export class MapEngine {
       ctx.stroke();
     };
 
-    drawHighlight(this.hoveredTile, "rgba(255,255,255,0.85)", "rgba(255,255,255,0.18)", 3.0);
+    drawHighlight(this.hoveredTile, "rgba(255,255,255,0.9)", "rgba(255,255,255,0.2)", 3.0);
     drawHighlight(this.selectedTile, "#ffd166", "rgba(255,209,102,0.28)", 4.8);
 
     this.overlayTex.needsUpdate = true;
@@ -460,29 +512,30 @@ export class MapEngine {
 
   getTileFillStyle(tile) {
     if (this.layerMode === "political") {
-      if (tile.static.region === "Halifax Exclusion Zone") return "rgba(180, 35, 35, 0.36)";
-      if (!tile.dynamic.owner) return "rgba(15, 22, 30, 0.14)";
-      return this.hexToRgba(FACTIONS[tile.dynamic.owner].color, 0.36);
+      if (tile.static.region === "Halifax Exclusion Zone") return "rgba(195, 42, 42, 0.42)";
+      if (!tile.dynamic.owner) return "rgba(15, 22, 30, 0.08)";
+      return this.hexToRgba(FACTIONS[tile.dynamic.owner].color, 0.34);
     }
 
     if (this.layerMode === "winter") {
-      // Color by winter length: mild green-blue -> freezing deep ice blue/white
       const t = Math.max(0, Math.min(1, (tile.static.winterDays - 85) / 165));
-      const r = Math.round(45 + t * 180);
-      const g = Math.round(145 + t * 90);
-      const b = Math.round(115 + t * 140);
-      return `rgba(${r}, ${g}, ${b}, 0.52)`;
+      const r = Math.round(52 + t * 185);
+      const g = Math.round(158 + t * 88);
+      const b = Math.round(125 + t * 130);
+      return `rgba(${r}, ${g}, ${b}, 0.54)`;
     }
 
     if (this.layerMode === "resources") {
       const res = tile.dynamic.resources;
-      if (tile.dynamic.powerMW > 0) return "rgba(255, 214, 70, 0.58)";
-      if (res.coal > 50) return "rgba(220, 65, 65, 0.55)";
-      if (res.iron > 50) return "rgba(205, 115, 65, 0.55)";
-      if (res.gold > 40) return "rgba(245, 195, 45, 0.55)";
-      if (res.arable > 65) return "rgba(110, 200, 75, 0.50)";
-      if (res.hydro > 55) return "rgba(65, 175, 245, 0.45)";
-      return "rgba(20, 30, 42, 0.18)";
+      // Distinct, unambiguous colors (Gold ONLY means high Gold veins!)
+      if (tile.dynamic.powerMW > 0) return "rgba(34, 211, 238, 0.68)";  // Bright Cyan: Active Power Grid
+      if (res.gold >= 50) return "rgba(245, 192, 46, 0.72)";            // True Gold: High Gold Veins
+      if (res.iron >= 50) return "rgba(217, 102, 52, 0.68)";            // Deep Rust: Specific Iron Belt
+      if (res.coal >= 50) return "rgba(224, 68, 68, 0.68)";             // Crimson: Coal Seams
+      if (res.hydro >= 65) return "rgba(59, 130, 246, 0.62)";           // Deep Azure: Major Hydro Basin
+      if (res.copper >= 65) return "rgba(240, 140, 48, 0.60)";          // Copper Orange: Tech Salvage
+      if (res.arable >= 70) return "rgba(92, 196, 82, 0.54)";           // Lush Green: Prime Farmland
+      return "rgba(15, 24, 34, 0.08)";
     }
     return null;
   }
@@ -492,110 +545,172 @@ export class MapEngine {
     return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
   }
 
-  /** Procedural miniature 3D structures (ready to upgrade to full GLTF/custom models later) */
-  buildLandmarkModels() {
+  buildLandmarkAndTownModels() {
     this.landmarksGroup.clear();
 
-    for (const lm of LANDMARKS) {
-      const { x, z } = latLonToWorld(lm.lat, lm.lon);
-      const y = this.worldYForElevation(Math.max(10, this.sampleElevation(x, z)));
+    const townDotGeo = new THREE.CylinderGeometry(0.42, 0.58, 0.55, 6);
+    const townMat = new THREE.MeshStandardMaterial({ color: 0xd9e4f0, roughness: 0.6 });
+    const labTownMat = new THREE.MeshStandardMaterial({ color: 0x7dd3fc, roughness: 0.5 });
+
+    for (const t of TOWNS) {
+      const { x, z } = latLonToWorld(t.lat, t.lon);
+      const elev = this.sampleElevation(x, z);
+      const y = this.worldYForElevation(Math.max(8, elev));
       const g = new THREE.Group();
       g.position.set(x, y, z);
 
-      if (lm.type === "dam") {
+      if (t.landmarkType === "dam") {
         const wall = new THREE.Mesh(
-          new THREE.BoxGeometry(3.2, 1.5, 1.1),
-          new THREE.MeshStandardMaterial({ color: 0xcfd9e3, roughness: 0.6 })
+          new THREE.BoxGeometry(3.0, 1.4, 1.0),
+          new THREE.MeshStandardMaterial({ color: 0xd8e2ec, roughness: 0.5 })
         );
-        wall.position.y = 0.75;
+        wall.position.y = 0.7;
         const glow = new THREE.Mesh(
-          new THREE.SphereGeometry(0.55, 10, 10),
-          new THREE.MeshBasicMaterial({ color: 0x52c7ff })
+          new THREE.SphereGeometry(0.52, 10, 10),
+          new THREE.MeshBasicMaterial({ color: 0x22d3ee })
         );
-        glow.position.y = 2.0;
+        glow.position.y = 1.95;
         g.add(wall, glow);
-      } else if (lm.type === "airbase") {
+      } else if (t.landmarkType === "airbase") {
         const runway = new THREE.Mesh(
-          new THREE.BoxGeometry(3.8, 0.25, 0.9),
-          new THREE.MeshStandardMaterial({ color: 0x3b444d })
+          new THREE.BoxGeometry(3.6, 0.24, 0.85),
+          new THREE.MeshStandardMaterial({ color: 0x45505c })
         );
-        runway.position.y = 0.15;
+        runway.position.y = 0.12;
         const tower = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.35, 0.45, 2.0, 8),
+          new THREE.CylinderGeometry(0.32, 0.42, 1.9, 8),
           new THREE.MeshStandardMaterial({ color: 0xe5a93c })
         );
-        tower.position.set(0.9, 1.0, 0.8);
+        tower.position.set(0.85, 0.95, 0.75);
         g.add(runway, tower);
-      } else if (lm.type === "city" || lm.type === "ruin") {
-        const col = lm.type === "ruin" ? 0xb54444 : 0x7aaee8;
+      } else if (t.landmarkType === "city" || t.landmarkType === "ruin") {
+        const col = t.landmarkType === "ruin" ? 0xc94a4a : 0x7ab4f5;
         for (let i = 0; i < 3; i++) {
-          const h = 1.2 + i * 0.65;
+          const h = 1.1 + i * 0.6;
           const b = new THREE.Mesh(
-            new THREE.BoxGeometry(0.85, h, 0.85),
-            new THREE.MeshStandardMaterial({ color: col, roughness: 0.5 })
+            new THREE.BoxGeometry(0.8, h, 0.8),
+            new THREE.MeshStandardMaterial({ color: col, roughness: 0.45 })
           );
-          b.position.set((i - 1) * 0.95, h / 2, (i % 2) * 0.5);
+          b.position.set((i - 1) * 0.88, h / 2, (i % 2) * 0.45);
           g.add(b);
         }
-      } else if (lm.type === "mine") {
+      } else if (t.landmarkType === "mine") {
         const headframe = new THREE.Mesh(
-          new THREE.ConeGeometry(1.1, 2.4, 4),
-          new THREE.MeshStandardMaterial({ color: 0xd97448, roughness: 0.7 })
+          new THREE.ConeGeometry(1.05, 2.2, 4),
+          new THREE.MeshStandardMaterial({ color: 0xd97448, roughness: 0.6 })
         );
-        headframe.position.y = 1.2;
+        headframe.position.y = 1.1;
         g.add(headframe);
-      } else if (lm.type === "wind") {
+      } else if (t.landmarkType === "wind") {
         const mast = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.15, 0.22, 3.0, 6),
-          new THREE.MeshStandardMaterial({ color: 0xf0f4f8 })
+          new THREE.CylinderGeometry(0.14, 0.2, 2.8, 6),
+          new THREE.MeshStandardMaterial({ color: 0xf4f8fc })
         );
-        mast.position.y = 1.5;
+        mast.position.y = 1.4;
         g.add(mast);
-      } else {
-        // Outport / Port lighthouse beacon
+      } else if (t.landmarkType === "port" || t.landmarkType === "outport") {
         const post = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.28, 0.45, 1.8, 8),
-          new THREE.MeshStandardMaterial({ color: 0xe6edf5 })
+          new THREE.CylinderGeometry(0.26, 0.42, 1.7, 8),
+          new THREE.MeshStandardMaterial({ color: 0xecf2f8 })
         );
-        post.position.y = 0.9;
+        post.position.y = 0.85;
         const top = new THREE.Mesh(
-          new THREE.SphereGeometry(0.38, 8, 8),
+          new THREE.SphereGeometry(0.36, 8, 8),
           new THREE.MeshBasicMaterial({ color: 0xffc857 })
         );
-        top.position.y = 2.0;
+        top.position.y = 1.9;
         g.add(post, top);
+      } else {
+        // Compact 3D marker for regular towns (slightly taller for Tier 1/2)
+        const scale = t.tier === 1 ? 1.55 : t.tier === 2 ? 1.15 : t.tier === 3 ? 0.85 : 0.65;
+        const m = new THREE.Mesh(townDotGeo, t.priorityLab ? labTownMat : townMat);
+        m.scale.set(scale, scale, scale);
+        m.position.y = 0.28 * scale;
+        g.add(m);
       }
 
       this.landmarksGroup.add(g);
     }
   }
 
+  /**
+   * Build prioritized label registry with screen-space AABB collision rejection
+   * so town names NEVER overlap regional power names or each other.
+   */
   buildMapLabels() {
     this.labelsLayer.innerHTML = "";
     this.labelElements = [];
 
-    // Regional Power capital labels
+    // Tier 1: Regional Power titles (use explicit non-overlapping labelPos, fade out on close zoom)
     for (const f of Object.values(FACTIONS)) {
-      const { x, z } = latLonToWorld(f.capital.lat, f.capital.lon);
-      const y = this.worldYForElevation(Math.max(10, this.sampleElevation(x, z))) + 3.2;
+      const anchor = f.labelPos || f.capital;
+      const { x, z } = latLonToWorld(anchor.lat, anchor.lon);
+      const y = this.worldYForElevation(Math.max(10, this.sampleElevation(x, z))) + 3.6;
+
       const el = document.createElement("div");
       el.className = "map-label faction";
       el.textContent = f.shortName;
       el.style.borderBottom = `2px solid ${f.color}`;
       this.labelsLayer.appendChild(el);
-      this.labelElements.push({ el, pos: new THREE.Vector3(x, y, z), minDist: 0, maxDist: 600 });
+
+      this.labelElements.push({
+        el,
+        kind: "faction",
+        priority: 100,
+        minDist: 78,  // Gracefully hand off to towns when zoomed close
+        maxDist: 620,
+        estW: f.shortName.length * 7.8 + 16,
+        estH: 22,
+        pos: new THREE.Vector3(x, y, z),
+      });
     }
 
-    // Landmark labels (visible when zoomed closer)
-    for (const lm of LANDMARKS) {
-      const { x, z } = latLonToWorld(lm.lat, lm.lon);
-      const y = this.worldYForElevation(Math.max(10, this.sampleElevation(x, z))) + 2.6;
+    // Tier 2–4: Towns & Strategic Landmarks
+    for (const t of TOWNS) {
+      const { x, z } = latLonToWorld(t.lat, t.lon);
+      const y = this.worldYForElevation(Math.max(8, this.sampleElevation(x, z))) + (t.landmarkType ? 2.5 : 1.4);
+
       const el = document.createElement("div");
-      el.className = "map-label landmark";
-      el.textContent = lm.name;
+      const isLandmark = Boolean(t.landmarkType);
+      el.className = isLandmark
+        ? "map-label landmark"
+        : t.tier <= 2
+        ? "map-label town-major"
+        : "map-label town-minor";
+      el.textContent = t.name;
       this.labelsLayer.appendChild(el);
-      this.labelElements.push({ el, pos: new THREE.Vector3(x, y, z), minDist: 0, maxDist: 230 });
+
+      // Give Northern Labrador communities higher visibility & priority as requested
+      let priority = 35;
+      let maxDist = 115;
+      if (isLandmark || t.tier === 1) {
+        priority = 86;
+        maxDist = 310;
+      } else if (t.priorityLab) {
+        priority = 78;
+        maxDist = 275;
+      } else if (t.tier === 2) {
+        priority = 66;
+        maxDist = 210;
+      } else if (t.tier === 3) {
+        priority = 48;
+        maxDist = 148;
+      }
+
+      this.labelElements.push({
+        el,
+        kind: "town",
+        priority,
+        minDist: 0,
+        maxDist,
+        estW: t.name.length * (isLandmark || t.tier <= 2 ? 6.4 : 5.8) + 14,
+        estH: isLandmark ? 20 : 16,
+        pos: new THREE.Vector3(x, y, z),
+      });
     }
+
+    // Highest priority placed first during collision check
+    this.labelElements.sort((a, b) => b.priority - a.priority);
   }
 
   updateLabels() {
@@ -604,25 +719,58 @@ export class MapEngine {
       return;
     }
     this.labelsLayer.style.display = "block";
+
     const w = this.container.clientWidth;
     const h = this.container.clientHeight;
     const camDist = this.camera.position.distanceTo(this.controls.target);
 
+    const placed = []; // Array of { x1, y1, x2, y2 }
+    const padX = 6;
+    const padY = 4;
+
     for (const item of this.labelElements) {
-      if (camDist > item.maxDist) {
+      if (camDist > item.maxDist || camDist < item.minDist) {
         item.el.style.opacity = "0";
         continue;
       }
+
       const p = item.pos.clone().project(this.camera);
-      if (p.z > 1) {
+      if (p.z > 1 || p.x < -1.05 || p.x > 1.05 || p.y < -1.05 || p.y > 1.05) {
         item.el.style.opacity = "0";
         continue;
       }
+
       const sx = (p.x * 0.5 + 0.5) * w;
       const sy = (-p.y * 0.5 + 0.5) * h;
+      const hw = item.estW * 0.5 + padX;
+      const hh = item.estH * 0.5 + padY;
+
+      const rect = { x1: sx - hw, y1: sy - hh, x2: sx + hw, y2: sy + hh };
+
+      let overlaps = false;
+      for (let i = 0; i < placed.length; i++) {
+        const b = placed[i];
+        if (rect.x1 < b.x2 && rect.x2 > b.x1 && rect.y1 < b.y2 && rect.y2 > b.y1) {
+          overlaps = true;
+          break;
+        }
+      }
+
+      if (overlaps) {
+        item.el.style.opacity = "0";
+        continue;
+      }
+
+      placed.push(rect);
       item.el.style.left = `${sx}px`;
       item.el.style.top = `${sy}px`;
-      item.el.style.opacity = "1";
+
+      // Smooth fade when faction labels approach close-zoom handoff
+      if (item.kind === "faction" && camDist < 105) {
+        item.el.style.opacity = String(Math.max(0, (camDist - 78) / 27));
+      } else {
+        item.el.style.opacity = "1";
+      }
     }
   }
 
@@ -638,17 +786,16 @@ export class MapEngine {
     if (key === "showFog") this.terrainUniforms.uShowFog.value = val ? 1.0 : 0.0;
   }
 
-  flyToLatLon(lat, lon, dist = 115) {
+  flyToLatLon(lat, lon, dist = 105) {
     const { x, z } = latLonToWorld(lat, lon);
     const startTarget = this.controls.target.clone();
     const endTarget = new THREE.Vector3(x, 0, z);
     const startPos = this.camera.position.clone();
-    const endPos = new THREE.Vector3(x + dist * 0.15, dist * 0.72, z + dist * 0.68);
+    const endPos = new THREE.Vector3(x + dist * 0.14, dist * 0.72, z + dist * 0.68);
     this.flyAnim = { startTarget, endTarget, startPos, endPos, t: 0 };
   }
 
   resetCamera(animate = true) {
-    // Frame Gulf of St. Lawrence, Newfoundland, Labrador & Maritimes cleanly
     const center = latLonToWorld(49.5, -60.8);
     if (!animate) {
       this.controls.target.set(center.x, 0, center.z);
@@ -680,7 +827,7 @@ export class MapEngine {
 
     dom.addEventListener("pointerup", (e) => {
       if (e.button !== 0) return;
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return; // Ignore drag pan
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
       const tile = this.pickTile(e.clientX, e.clientY);
       this.selectedTile = tile;
       this.redrawOverlay();
