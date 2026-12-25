@@ -58,6 +58,12 @@ export class MapEngine {
     return this.grid;
   }
 
+  /** Call whenever tile ownership or transmission lines change during gameplay */
+  refreshMapState() {
+    this.buildPowerLines();
+    this.redrawOverlay();
+  }
+
   setupScene() {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x091624);
@@ -366,9 +372,12 @@ export class MapEngine {
     this.scene.add(this.terrainMesh);
   }
 
-  /** Render active high-voltage transmission corridors in 3D */
   buildPowerLines() {
-    this.powerLinesGroup.clear();
+    for (const child of [...this.powerLinesGroup.children]) {
+      child.geometry?.dispose();
+      child.material?.dispose();
+      this.powerLinesGroup.remove(child);
+    }
 
     for (const link of this.grid.powerLinks) {
       const a = link.fromTile;
@@ -390,7 +399,7 @@ export class MapEngine {
       const tubeMat = new THREE.MeshBasicMaterial({
         color: link.active ? 0x22d3ee : 0x64748b,
         transparent: true,
-        opacity: 0.9,
+        opacity: 0.92,
       });
       this.powerLinesGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
     }
@@ -529,9 +538,11 @@ export class MapEngine {
 
   getTileFillStyle(tile) {
     if (this.layerMode === "political") {
-      if (tile.static.region === "Halifax Exclusion Zone") return "rgba(195, 42, 42, 0.42)";
+      if (tile.static.region === "Halifax Exclusion Zone" && !tile.dynamic.owner) {
+        return "rgba(195, 42, 42, 0.42)";
+      }
       if (!tile.dynamic.owner) return "rgba(15, 22, 30, 0.08)";
-      return this.hexToRgba(FACTIONS[tile.dynamic.owner].color, 0.34);
+      return this.hexToRgba(FACTIONS[tile.dynamic.owner].color, 0.35);
     }
 
     if (this.layerMode === "winter") {
@@ -844,7 +855,10 @@ export class MapEngine {
       this.onTileSelect?.(tile);
     });
 
-    window.addEventListener("keydown", (e) => this.keysDown.add(e.key.toLowerCase()));
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+      this.keysDown.add(e.key.toLowerCase());
+    });
     window.addEventListener("keyup", (e) => this.keysDown.delete(e.key.toLowerCase()));
 
     window.addEventListener("resize", () => {
