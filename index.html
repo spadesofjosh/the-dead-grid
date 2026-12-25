@@ -16,7 +16,6 @@
   </script>
 </head>
 <body>
-  <!-- Loading Screen -->
   <div id="loading-screen">
     <div class="loading-box">
       <div class="loading-tag">YEAR 16 POST-FLARE // NORTH ATLANTIC SECTOR</div>
@@ -28,16 +27,22 @@
     </div>
   </div>
 
-  <!-- 3D Map Canvas Container -->
   <div id="map-container"></div>
   <div id="labels-layer"></div>
 
-  <!-- Top HUD -->
+  <!-- Top HUD with Seasonal Lighting Control -->
   <header id="top-bar">
     <div class="brand">
       <span class="brand-title">THE DEAD GRID</span>
-      <span class="brand-sub">NORTH ATLANTIC MICRO-GEOPOLITICS • NOV 2042 (YR 16)</span>
+      <span class="brand-sub">NORTH ATLANTIC MICRO-GEOPOLITICS</span>
     </div>
+
+    <div class="season-bar">
+      <button id="btn-season-play" title="Play/Pause Seasonal Cycle">▶</button>
+      <input type="range" id="season-slider" min="1" max="365" value="315" />
+      <span id="season-date">Nov 11 2042 • Autumn</span>
+    </div>
+
     <div class="top-stats">
       <div class="stat-pill"><span class="lbl">LAND TILES</span><strong id="stat-tiles">—</strong></div>
       <div class="stat-pill"><span class="lbl">POLITIES</span><strong id="stat-factions">—</strong></div>
@@ -45,7 +50,7 @@
     </div>
   </header>
 
-  <!-- Left Panel: Layers & Regional Powers -->
+  <!-- Left Panel -->
   <aside id="left-panel" class="glass-panel">
     <div class="panel-section">
       <h3>MAP LAYERS</h3>
@@ -55,6 +60,17 @@
         <button class="layer-btn" data-layer="winter">Winter Severity</button>
         <button class="layer-btn" data-layer="resources">Power & Resources</button>
       </div>
+
+      <div id="resource-legend" class="resource-legend hidden">
+        <span><i style="background:#22d3ee"></i>Active Grid</span>
+        <span><i style="background:#f5c02e"></i>Gold Veins</span>
+        <span><i style="background:#d96634"></i>Iron Belt</span>
+        <span><i style="background:#e04444"></i>Coal Seams</span>
+        <span><i style="background:#3b82f6"></i>Major Hydro</span>
+        <span><i style="background:#f08c30"></i>Copper Salvage</span>
+        <span><i style="background:#5cc452"></i>Farmland</span>
+      </div>
+
       <div class="toggle-list">
         <label><input type="checkbox" id="opt-grid" checked /> Tile Grid</label>
         <label><input type="checkbox" id="opt-landmarks" checked /> 3D Structures</label>
@@ -108,10 +124,8 @@
     </div>
   </aside>
 
-  <!-- Floating Hover Tooltip -->
   <div id="hover-tooltip" class="hidden"></div>
 
-  <!-- Bottom-Right Controls Hint -->
   <div id="controls-bar" class="glass-panel">
     <button id="btn-reset-cam">Reset View</button>
     <span class="hint">Left-Drag: Pan • Right-Drag: Rotate/Tilt • Scroll: Zoom • WASD: Move</span>
