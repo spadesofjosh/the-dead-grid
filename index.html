@@ -30,27 +30,25 @@
   <div id="map-container"></div>
   <div id="labels-layer"></div>
 
-  <!-- Top HUD with Seasonal Lighting Control -->
+  <!-- Top HUD: Clock + Live Stockpiles -->
   <header id="top-bar">
     <div class="brand">
       <span class="brand-title">THE DEAD GRID</span>
-      <span class="brand-sub">NORTH ATLANTIC MICRO-GEOPOLITICS</span>
     </div>
 
-    <div class="season-bar">
-      <button id="btn-season-play" title="Play/Pause Seasonal Cycle">▶</button>
-      <input type="range" id="season-slider" min="1" max="365" value="315" />
-      <span id="season-date">Nov 11 2042 • Autumn</span>
+    <div class="clock-bar">
+      <button class="spd-btn active" data-speed="0" title="Pause (Space)">❚❚</button>
+      <button class="spd-btn" data-speed="1" title="Normal Speed (1)">1×</button>
+      <button class="spd-btn" data-speed="2" title="Fast Speed (2)">2×</button>
+      <button class="spd-btn" data-speed="4" title="Ultra Speed (3)">4×</button>
+      <span id="sim-date">Nov 11, 2042 • Autumn</span>
     </div>
 
-    <div class="top-stats">
-      <div class="stat-pill"><span class="lbl">LAND TILES</span><strong id="stat-tiles">—</strong></div>
-      <div class="stat-pill"><span class="lbl">POLITIES</span><strong id="stat-factions">—</strong></div>
-      <div class="stat-pill"><span class="lbl">EST. POP</span><strong id="stat-pop">—</strong></div>
-    </div>
+    <div id="select-prompt-pill" class="prompt-pill">Select a Regional Power to Lead</div>
+    <div id="player-resources" class="player-resources hidden"></div>
   </header>
 
-  <!-- Left Panel -->
+  <!-- Left Panel: Layers + Campaign Tabs -->
   <aside id="left-panel" class="glass-panel">
     <div class="panel-section">
       <h3>MAP LAYERS</h3>
@@ -75,17 +73,20 @@
         <label><input type="checkbox" id="opt-grid" checked /> Tile Grid</label>
         <label><input type="checkbox" id="opt-landmarks" checked /> 3D Structures</label>
         <label><input type="checkbox" id="opt-labels" checked /> Map Labels</label>
-        <label><input type="checkbox" id="opt-fog" checked /> Outer Fog of War</label>
+        <label><input type="checkbox" id="opt-fog" checked /> Outer Fog</label>
       </div>
     </div>
 
-    <div class="panel-section powers-section">
-      <h3>REGIONAL POWERS</h3>
-      <div id="faction-list"></div>
+    <div class="tab-bar">
+      <button class="tab-btn active" data-tab="polities">Polities</button>
+      <button class="tab-btn" data-tab="overview">My Polity</button>
+      <button class="tab-btn" data-tab="diplomacy">Diplomacy</button>
     </div>
+
+    <div id="left-tab-content" class="left-tab-content"></div>
   </aside>
 
-  <!-- Right Panel: Tile Inspector -->
+  <!-- Right Panel: Tile Inspector & Actions -->
   <aside id="inspector-panel" class="glass-panel hidden">
     <div class="inspector-header">
       <div>
@@ -103,12 +104,17 @@
     <div id="insp-landmark-box" class="landmark-box hidden"></div>
 
     <div class="insp-group">
+      <h4>SECTOR ACTIONS</h4>
+      <div id="insp-actions" class="actions-list"></div>
+    </div>
+
+    <div class="insp-group">
       <h4>STATIC GEOGRAPHY</h4>
       <div class="kv-grid">
         <div><span>Terrain</span><strong id="insp-terrain">—</strong></div>
         <div><span>Elevation</span><strong id="insp-elev">—</strong></div>
         <div><span>Access</span><strong id="insp-coast">—</strong></div>
-        <div><span>Coords</span><strong id="insp-coords">—</strong></div>
+        <div><span>Season State</span><strong id="insp-coords">—</strong></div>
         <div><span>Freeze-Up</span><strong id="insp-winter-start">—</strong></div>
         <div><span>Spring Thaw</span><strong id="insp-winter-end">—</strong></div>
       </div>
@@ -118,17 +124,27 @@
       <h4>DYNAMIC STATE</h4>
       <div class="kv-grid">
         <div><span>Population</span><strong id="insp-pop">—</strong></div>
-        <div><span>Net Power</span><strong id="insp-power">—</strong></div>
+        <div><span>Local Power</span><strong id="insp-power">—</strong></div>
       </div>
       <div id="insp-resources" class="resource-bars"></div>
     </div>
   </aside>
 
+  <!-- Bottom-Center World Chronicle -->
+  <section id="chronicle-box" class="glass-panel">
+    <div class="chron-head">
+      <span>WORLD CHRONICLE</span>
+      <button id="btn-toggle-chron">▾</button>
+    </div>
+    <div id="chronicle-list"></div>
+  </section>
+
   <div id="hover-tooltip" class="hidden"></div>
+  <div id="toast-msg" class="toast"></div>
 
   <div id="controls-bar" class="glass-panel">
     <button id="btn-reset-cam">Reset View</button>
-    <span class="hint">Left-Drag: Pan • Right-Drag: Rotate/Tilt • Scroll: Zoom • WASD: Move</span>
+    <span class="hint">Space: Pause • 1/2/3: Speed • WASD: Move</span>
   </div>
 
   <script type="module" src="js/main.js"></script>
