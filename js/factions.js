@@ -1,6 +1,22 @@
 import { haversineKm } from "./config.js";
 
 /**
+ * Exact sector-number ownership overrides (matches displayed "Sector N").
+ */
+export const SECTOR_OWNER_OVERRIDES = {
+  538: "cla",
+  484: "cla",
+  476: "cla",
+  734: "iron_rail",
+  735: "iron_rail",
+  447: "iron_rail",
+  474: "iron_rail",
+  331: "innu",
+  783: "manicouagan",
+  808: "manicouagan",
+};
+
+/**
  * Playable regional powers with explicit `labelPos` anchors positioned over
  * each faction's core territory so power titles never collide with each other.
  */
@@ -11,10 +27,10 @@ export const FACTIONS = {
     shortName: "Central Labrador",
     color: "#d99b26",
     capital: { name: "Happy Valley-Goose Bay", lat: 53.30, lon: -60.36 },
-    labelPos: { lat: 53.35, lon: -63.10 }, // Centered along Churchill River / Smallwood
+    labelPos: { lat: 53.35, lon: -63.10 },
     archetype: "CFL Co. Technocrats & 5-Wing Junta",
     zones: [
-      { lat: 53.30, lon: -60.36, r: 48 },
+      { lat: 53.30, lon: -60.36, r: 44 },
       { lat: 53.20, lon: -61.50, r: 58 },
       { lat: 53.53, lon: -64.01, r: 85 },
     ],
@@ -24,12 +40,14 @@ export const FACTIONS = {
     name: "The Innu Nation",
     shortName: "Innu Nation",
     color: "#3aa675",
-    capital: { name: "Sheshatshiu", lat: 53.52, lon: -60.14 },
-    labelPos: { lat: 54.65, lon: -62.45 }, // Centered cleanly over Labrador interior
+    capital: { name: "Sheshatshiu / North West River", lat: 53.52, lon: -60.14 },
+    labelPos: { lat: 54.65, lon: -62.45 },
     archetype: "Stewards of the Labrador Interior",
     zones: [
-      { lat: 53.58, lon: -60.15, r: 30 },
-      { lat: 55.90, lon: -61.20, r: 46 },
+      { lat: 53.62, lon: -60.12, r: 34 }, // Sheshatshiu / North West River
+      { lat: 55.90, lon: -61.20, r: 46 }, // Natuashish outpost
+      { lat: 54.96, lon: -66.22, r: 42 }, // Kawawachikamach near Schefferville
+      { lat: 50.22, lon: -61.78, r: 52 }, // Nutashkuan / Natashquan coastal enclave
       { lat: 54.45, lon: -62.40, r: 105 },
       { lat: 52.50, lon: -62.70, r: 105 },
     ],
@@ -59,7 +77,7 @@ export const FACTIONS = {
     archetype: "Heavy-Haul Rail & Mining Guild",
     zones: [
       { lat: 52.94, lon: -66.91, r: 85 },
-      { lat: 54.80, lon: -66.82, r: 72 },
+      { lat: 54.80, lon: -66.82, r: 62 }, // Schefferville (leaves Kawawachikamach NE to Innu)
       { lat: 51.60, lon: -66.55, r: 75 },
       { lat: 50.25, lon: -66.38, r: 70 },
     ],
@@ -161,7 +179,7 @@ export const FACTIONS = {
     shortName: "Cape Breton Coal",
     color: "#d14b4b",
     capital: { name: "Sydney Metro", lat: 46.14, lon: -60.19 },
-    labelPos: { lat: 46.15, lon: -59.95 }, // Shifted east away from PEI
+    labelPos: { lat: 46.15, lon: -59.95 },
     archetype: "Hand-Mined Coal Workers' Union",
     zones: [{ lat: 46.20, lon: -60.55, r: 82 }],
     bounds: { minLat: 45.45, maxLat: 47.15, minLon: -61.60, maxLon: -59.60 },
@@ -172,7 +190,7 @@ export const FACTIONS = {
     shortName: "PEI Commonwealth",
     color: "#e6b945",
     capital: { name: "Charlottetown Metro", lat: 46.24, lon: -63.13 },
-    labelPos: { lat: 46.50, lon: -63.45 }, // Shifted northwest away from Cape Breton
+    labelPos: { lat: 46.50, lon: -63.45 },
     archetype: "Gulf Breadbasket Under Migration Strain",
     zones: [
       { lat: 46.25, lon: -62.70, r: 44 },
@@ -210,13 +228,14 @@ export const FACTIONS = {
     shortName: "Gulf Freeholders",
     color: "#d978a0",
     capital: { name: "Cap-aux-Meules", lat: 47.38, lon: -61.85 },
-    labelPos: { lat: 49.55, lon: -63.00 }, // Centered cleanly over Anticosti Island
+    labelPos: { lat: 49.55, lon: -63.00 },
     archetype: "Salt Monopoly & Open Waters",
     zones: [
-      { lat: 49.50, lon: -63.00, r: 118 },
-      { lat: 47.38, lon: -61.85, r: 42 },
+      { lat: 49.50, lon: -63.00, r: 118 }, // Anticosti Island
+      { lat: 47.38, lon: -61.85, r: 42 },  // Magdalen Islands
+      { lat: 50.28, lon: -63.60, r: 58 },  // Havre-Saint-Pierre & Mingan shore
     ],
-    bounds: { minLat: 47.10, maxLat: 50.00, minLon: -64.70, maxLon: -61.20 },
+    bounds: { minLat: 47.10, maxLat: 50.65, minLon: -64.80, maxLon: -61.10 },
   },
   madawaska: {
     id: "madawaska",
