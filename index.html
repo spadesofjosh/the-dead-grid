@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>The Dead Grid — North Atlantic Micro-Geopolitics</title>
+  <link rel="stylesheet" href="css/style.css" />
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <!-- Loading Screen -->
+  <div id="loading-screen">
+    <div class="loading-box">
+      <div class="loading-tag">YEAR 16 POST-FLARE // NORTH ATLANTIC SECTOR</div>
+      <h1>THE DEAD GRID</h1>
+      <p id="loading-status">Initializing satellite topography...</p>
+      <div class="progress-track">
+        <div id="loading-bar"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 3D Map Canvas Container -->
+  <div id="map-container"></div>
+  <div id="labels-layer"></div>
+
+  <!-- Top HUD -->
+  <header id="top-bar">
+    <div class="brand">
+      <span class="brand-title">THE DEAD GRID</span>
+      <span class="brand-sub">NORTH ATLANTIC MICRO-GEOPOLITICS • NOV 2042 (YR 16)</span>
+    </div>
+    <div class="top-stats">
+      <div class="stat-pill"><span class="lbl">LAND TILES</span><strong id="stat-tiles">—</strong></div>
+      <div class="stat-pill"><span class="lbl">POLITIES</span><strong id="stat-factions">—</strong></div>
+      <div class="stat-pill"><span class="lbl">EST. POP</span><strong id="stat-pop">—</strong></div>
+    </div>
+  </header>
+
+  <!-- Left Panel: Layers & Regional Powers -->
+  <aside id="left-panel" class="glass-panel">
+    <div class="panel-section">
+      <h3>MAP LAYERS</h3>
+      <div class="layer-grid">
+        <button class="layer-btn active" data-layer="political">Regional Powers</button>
+        <button class="layer-btn" data-layer="geography">Pure Geography</button>
+        <button class="layer-btn" data-layer="winter">Winter Severity</button>
+        <button class="layer-btn" data-layer="resources">Power & Resources</button>
+      </div>
+      <div class="toggle-list">
+        <label><input type="checkbox" id="opt-grid" checked /> Tile Grid</label>
+        <label><input type="checkbox" id="opt-landmarks" checked /> 3D Structures</label>
+        <label><input type="checkbox" id="opt-labels" checked /> Map Labels</label>
+        <label><input type="checkbox" id="opt-fog" checked /> Outer Fog of War</label>
+      </div>
+    </div>
+
+    <div class="panel-section powers-section">
+      <h3>REGIONAL POWERS</h3>
+      <div id="faction-list"></div>
+    </div>
+  </aside>
+
+  <!-- Right Panel: Tile Inspector -->
+  <aside id="inspector-panel" class="glass-panel hidden">
+    <div class="inspector-header">
+      <div>
+        <div id="insp-region" class="insp-kicker">REGION</div>
+        <h2 id="insp-title">Tile Name</h2>
+      </div>
+      <button id="insp-close" title="Close">×</button>
+    </div>
+
+    <div id="insp-owner-banner" class="owner-banner">
+      <span class="owner-dot" id="insp-owner-dot"></span>
+      <span id="insp-owner-name">Ungoverned Frontier</span>
+    </div>
+
+    <div id="insp-landmark-box" class="landmark-box hidden"></div>
+
+    <div class="insp-group">
+      <h4>STATIC GEOGRAPHY</h4>
+      <div class="kv-grid">
+        <div><span>Terrain</span><strong id="insp-terrain">—</strong></div>
+        <div><span>Elevation</span><strong id="insp-elev">—</strong></div>
+        <div><span>Access</span><strong id="insp-coast">—</strong></div>
+        <div><span>Coords</span><strong id="insp-coords">—</strong></div>
+        <div><span>Freeze-Up</span><strong id="insp-winter-start">—</strong></div>
+        <div><span>Spring Thaw</span><strong id="insp-winter-end">—</strong></div>
+      </div>
+    </div>
+
+    <div class="insp-group">
+      <h4>DYNAMIC STATE</h4>
+      <div class="kv-grid">
+        <div><span>Population</span><strong id="insp-pop">—</strong></div>
+        <div><span>Net Power</span><strong id="insp-power">—</strong></div>
+      </div>
+      <div id="insp-resources" class="resource-bars"></div>
+    </div>
+  </aside>
+
+  <!-- Floating Hover Tooltip -->
+  <div id="hover-tooltip" class="hidden"></div>
+
+  <!-- Bottom-Right Controls Hint -->
+  <div id="controls-bar" class="glass-panel">
+    <button id="btn-reset-cam">Reset View</button>
+    <span class="hint">Left-Drag: Pan • Right-Drag: Rotate/Tilt • Scroll: Zoom • WASD: Move</span>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
