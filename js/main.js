@@ -7,11 +7,50 @@ const loadingBar = document.getElementById("loading-bar");
 const loadingStatus = document.getElementById("loading-status");
 const tooltip = document.getElementById("hover-tooltip");
 const inspector = document.getElementById("inspector-panel");
+const resourceLegend = document.getElementById("resource-legend");
+
+const seasonSlider = document.getElementById("season-slider");
+const seasonLabel = document.getElementById("season-date");
+const seasonPlayBtn = document.getElementById("btn-season-play");
 
 const engine = new MapEngine(
   document.getElementById("map-container"),
   document.getElementById("labels-layer")
 );
+
+let simDay = 315; // Mid-November start
+let simYear = 2042;
+let isPlayingSeason = false;
+let lastFrameTime = performance.now();
+
+function getSeasonName(day) {
+  if (day >= 335 || day < 75) return "Winter";
+  if (day < 155) return "Spring";
+  if (day < 255) return "Summer";
+  return "Autumn";
+}
+
+function updateSeasonUI(day) {
+  const d = Math.round(day);
+  seasonSlider.value = d;
+  seasonLabel.textContent = `${dayOfYearToDateStr(d)} ${simYear} • ${getSeasonName(d)}`;
+  engine.setDayOfYear(d);
+}
+
+function seasonTick(now) {
+  const dt = (now - lastFrameTime) / 1000;
+  lastFrameTime = now;
+
+  if (isPlayingSeason) {
+    simDay += dt * 18; // ~20 seconds per full year cycle
+    if (simDay > 365) {
+      simDay -= 365;
+      simYear++;
+    }
+    updateSeasonUI(simDay);
+  }
+  requestAnimationFrame(seasonTick);
+}
 
 async function boot() {
   const grid = await engine.init((pct, msg) => {
@@ -19,7 +58,6 @@ async function boot() {
     loadingStatus.textContent = msg;
   });
 
-  // Populate top HUD stats
   const activeTiles = grid.tiles.filter((t) => !t.isOuterFog);
   const totalPop = activeTiles.reduce((sum, t) => sum + t.dynamic.population, 0);
   document.getElementById("stat-tiles").textContent = activeTiles.length.toLocaleString();
@@ -28,6 +66,8 @@ async function boot() {
 
   buildFactionDirectory(activeTiles);
   bindUI();
+  updateSeasonUI(simDay);
+  requestAnimationFrame(seasonTick);
 
   loadingScreen.classList.add("fade-out");
   setTimeout(() => loadingScreen.remove(), 550);
@@ -37,7 +77,6 @@ function buildFactionDirectory(tiles) {
   const list = document.getElementById("faction-list");
   list.innerHTML = "";
 
-  // Count tiles & pop per faction
   const counts = {};
   for (const t of tiles) {
     const id = t.dynamic.owner;
@@ -66,16 +105,28 @@ function buildFactionDirectory(tiles) {
 }
 
 function bindUI() {
-  // Layer buttons
   document.querySelectorAll(".layer-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       document.querySelectorAll(".layer-btn").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      engine.setLayer(btn.dataset.layer);
+      const layer = btn.dataset.layer;
+      engine.setLayer(layer);
+      resourceLegend.classList.toggle("hidden", layer !== "resources");
     });
   });
 
-  // Feature toggles
+  // Dynamic Season Lighting Controls
+  seasonSlider.addEventListener("input", (e) => {
+    simDay = Number(e.target.value);
+    updateSeasonUI(simDay);
+  });
+
+  seasonPlayBtn.addEventListener("click", () => {
+    isPlayingSeason = !isPlayingSeason;
+    seasonPlayBtn.textContent = isPlayingSeason ? "❚❚" : "▶";
+    seasonPlayBtn.classList.toggle("active", isPlayingSeason);
+  });
+
   document.getElementById("opt-grid").addEventListener("change", (e) => engine.setOption("showGrid", e.target.checked));
   document.getElementById("opt-landmarks").addEventListener("change", (e) => engine.setOption("showLandmarks", e.target.checked));
   document.getElementById("opt-labels").addEventListener("change", (e) => engine.setOption("showLabels", e.target.checked));
@@ -83,7 +134,6 @@ function bindUI() {
   document.getElementById("btn-reset-cam").addEventListener("click", () => engine.resetCamera(true));
   document.getElementById("insp-close").addEventListener("click", () => inspector.classList.add("hidden"));
 
-  // Hover tooltip
   engine.onTileHover = (tile, mx, my) => {
     if (!tile) {
       tooltip.classList.add("hidden");
@@ -100,7 +150,6 @@ function bindUI() {
     tooltip.classList.remove("hidden");
   };
 
-  // Click tile -> populate Inspector
   engine.onTileSelect = (tile) => {
     if (!tile) {
       inspector.classList.add("hidden");
@@ -113,8 +162,17 @@ function bindUI() {
     document.getElementById("insp-owner-dot").style.background = owner ? owner.color : "#6c7a89";
 
     const lmBox = document.getElementById("insp-landmark-box");
+    const town = tile.static.town;
     if (tile.static.landmark) {
-      lmBox.innerHTML = `<strong>${tile.static.landmark.type.toUpperCase()} STRUCTURE</strong>${tile.static.landmark.note}`;
+      const metroLine = town?.metro ? `<div class="metro-sub">Includes: ${town.metro}</div>` : "";
+      lmBox.innerHTML = `<strong>${tile.static.landmark.type.toUpperCase()} STRUCTURE</strong>${tile.static.landmark.note}${metroLine}`;
+      lmBox.classList.remove("hidden");
+    } else if (town) {
+      const others = tile.static.settlements.slice(1).map((s) => s.name);
+      const extras = [town.metro, ...others].filter(Boolean).join(", ");
+      lmBox.innerHTML = `<strong>SETTLEMENT (${town.prov})</strong>${town.note || "Regional community & trade point."}${
+        extras ? `<div class="metro-sub">Communities: ${extras}</div>` : ""
+      }`;
       lmBox.classList.remove("hidden");
     } else {
       lmBox.classList.add("hidden");
@@ -129,18 +187,19 @@ function bindUI() {
 
     document.getElementById("insp-pop").textContent = tile.dynamic.population.toLocaleString();
     const netPower = +(tile.dynamic.powerMW - tile.dynamic.powerDemandMW).toFixed(1);
-    document.getElementById("insp-power").textContent = `${tile.dynamic.powerMW} / ${tile.dynamic.powerDemandMW} MW (${netPower >= 0 ? "+" : ""}${netPower})`;
+    document.getElementById("insp-power").textContent = `${tile.dynamic.powerMW} / ${tile.dynamic.powerDemandMW} MW (${
+      netPower >= 0 ? "+" : ""
+    }${netPower})`;
 
-    // Dynamic resources list
     const resDefs = [
-      ["Timber", "timber", "#4ca66b"],
+      ["Gold Veins", "gold", "#f5c02e"],
+      ["Iron Ore", "iron", "#d96634"],
+      ["Coal Seams", "coal", "#e04444"],
+      ["Hydro Potential", "hydro", "#3b82f6"],
+      ["Copper & Salvage", "copper", "#f08c30"],
+      ["Arable Land", "arable", "#5cc452"],
       ["Fisheries", "fish", "#4da6ff"],
-      ["Arable Land", "arable", "#b5d651"],
-      ["Hydro Potential", "hydro", "#38c6e8"],
-      ["Scrap Copper", "copper", "#d98245"],
-      ["Coal Seams", "coal", "#d94f4f"],
-      ["Iron Ore", "iron", "#b3623e"],
-      ["Gold Veins", "gold", "#f2c94c"],
+      ["Timber", "timber", "#4ca66b"],
     ];
 
     const resContainer = document.getElementById("insp-resources");
