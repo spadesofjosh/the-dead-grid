@@ -1,5 +1,5 @@
 import { MAP_CONFIG, worldToLatLon, latLonToWorld, haversineKm } from "./config.js";
-import { determineStartingOwner, classifyRegionName } from "./factions.js";
+import { SECTOR_OWNER_OVERRIDES, determineStartingOwner, classifyRegionName } from "./factions.js";
 import { TOWNS } from "./towns.js";
 
 const SQRT3 = Math.sqrt(3);
@@ -41,7 +41,7 @@ const RESOURCE_ZONES = {
   ],
   hydro: [
     { lat: 53.53, lon: -64.01, r: 48, peak: 100 }, // Churchill Falls
-    { lat: 53.25, lon: -61.10, r: 40, peak: 94 },  // Muskrat Falls / Gull Island
+    { lat: 53.25, lon: -61.10, r: 42, peak: 96 },  // Muskrat Falls / Gull Island
     { lat: 50.65, lon: -68.73, r: 58, peak: 98 },  // Manicouagan / Manic-5
     { lat: 49.45, lon: -68.40, r: 36, peak: 86 },  // Outardes / Lower Manic
     { lat: 50.90, lon: -63.50, r: 38, peak: 84 },  // Romaine Hydro Complex
@@ -87,6 +87,8 @@ export class HexGrid {
     this.radius = MAP_CONFIG.hexRadius;
     this.tiles = [];
     this.tileMap = new Map();
+    this.sectorMap = new Map(); // sectorNum -> tile
+    this.powerLinks = [];       // Active transmission corridors
   }
 
   axialToWorld(q, r) {
@@ -126,6 +128,8 @@ export class HexGrid {
   buildFromDEM(sampleElev) {
     this.tiles = [];
     this.tileMap.clear();
+    this.sectorMap.clear();
+    this.powerLinks = [];
 
     const halfW = MAP_CONFIG.worldWidth / 2;
     const halfH = MAP_CONFIG.worldHeight / 2;
@@ -166,7 +170,13 @@ export class HexGrid {
         const isOuterFog = lon < -70.6 || lat < 43.2 || (lat > 59.8 && lon < -66.5);
 
         const region = classifyRegionName(lat, lon);
-        const owner = isOuterFog ? null : determineStartingOwner(lat, lon);
+        const tileId = idCounter++;
+        const sectorNum = idCounter; // Exact match to displayed "Sector N"
+
+        let owner = isOuterFog ? null : determineStartingOwner(lat, lon);
+        if (!isOuterFog && SECTOR_OWNER_OVERRIDES[sectorNum]) {
+          owner = SECTOR_OWNER_OVERRIDES[sectorNum];
+        }
 
         const coastalMod = isCoastal ? 12 : 0;
         const latFactor = Math.max(0, Math.min(1, (lat - 43.5) / 16.5));
@@ -176,10 +186,11 @@ export class HexGrid {
 
         const terrain = this.classifyTerrain(lat, lon, avgElev, isCoastal, region);
         const resources = this.generateResources(q, r, lat, lon, avgElev, isCoastal, terrain);
-        const population = this.estimateRuralPopulation(q, r, owner, terrain, region, isCoastal, isOuterFog);
+        const population = this.estimateRuralPopulation(q, r, lat, owner, terrain, region, isCoastal, isOuterFog);
 
         const tile = {
-          id: idCounter++,
+          id: tileId,
+          sectorNum,
           q,
           r,
           x,
@@ -188,7 +199,7 @@ export class HexGrid {
           lon,
           isOuterFog,
           static: {
-            name: `${region.split(" ")[0]} Sector ${idCounter}`,
+            name: `${region.split(" ")[0]} Sector ${sectorNum}`,
             region,
             terrain,
             elevation: Math.round(avgElev),
@@ -205,32 +216,45 @@ export class HexGrid {
             population,
             powerMW: 0,
             powerDemandMW: +(population / 650).toFixed(1),
+            gridConnected: false,
             resources,
           },
         };
 
         this.tiles.push(tile);
         this.tileMap.set(`${q},${r}`, tile);
+        this.sectorMap.set(sectorNum, tile);
       }
     }
 
-    // Bind all towns & landmarks to their nearest real land tile
-    // Sort by tier ascending so major metros become the primary name of shared tiles
+    // Bind towns & landmarks (supports exact `bindSector` such as Gull Island -> Sector 540)
     const sortedTowns = [...TOWNS].sort((a, b) => a.tier - b.tier);
+    const townToTile = new Map();
 
     for (const town of sortedTowns) {
-      const pos = latLonToWorld(town.lat, town.lon);
       let best = null;
-      let bestDist = Infinity;
-      for (const t of this.tiles) {
-        const d = Math.hypot(t.x - pos.x, t.z - pos.z);
-        if (d < bestDist) {
-          bestDist = d;
-          best = t;
-        }
-      }
-      if (!best || bestDist > this.radius * 3.8) continue;
 
+      if (town.bindSector && this.sectorMap.has(town.bindSector)) {
+        best = this.sectorMap.get(town.bindSector);
+        // Sync town coordinates directly to the exact bound sector center
+        town.lat = best.lat;
+        town.lon = best.lon;
+      } else {
+        const pos = latLonToWorld(town.lat, town.lon);
+        let bestDist = Infinity;
+        for (const t of this.tiles) {
+          const d = Math.hypot(t.x - pos.x, t.z - pos.z);
+          if (d < bestDist) {
+            bestDist = d;
+            best = t;
+          }
+        }
+        if (bestDist > this.radius * 3.8) best = null;
+      }
+
+      if (!best) continue;
+
+      townToTile.set(town.name, best);
       best.static.settlements.push(town);
 
       if (!best.static.town) {
@@ -246,25 +270,52 @@ export class HexGrid {
         };
       }
 
-      // Add realistic town population & infrastructure stats
+      // Apply town-level polity ownership unless locked by explicit sector override
+      if (town.forceOwner && !best.isOuterFog && !SECTOR_OWNER_OVERRIDES[best.sectorNum]) {
+        best.dynamic.owner = town.forceOwner;
+      }
+
       if (!best.isOuterFog) {
         best.dynamic.population += town.pop || 250;
         best.dynamic.powerDemandMW = +(best.dynamic.population / 520).toFixed(1);
 
         if (town.landmarkType === "dam") {
-          best.dynamic.powerMW = town.name.includes("Bay d'Espoir")
-            ? 0
-            : town.name.includes("Deer Lake")
-            ? 45
-            : town.name.includes("Muskrat")
-            ? 18
-            : 72;
+          best.dynamic.resources.hydro = Math.max(best.dynamic.resources.hydro, 96);
+          if (town.name.includes("Bay d'Espoir") || town.name.includes("Gull Island")) {
+            best.dynamic.powerMW = 0; // Dormant / unbuilt mega-project
+          } else if (town.name.includes("Deer Lake")) {
+            best.dynamic.powerMW = 45;
+            best.dynamic.gridConnected = true;
+          } else if (town.name.includes("Muskrat")) {
+            best.dynamic.powerMW = 18;
+          } else {
+            best.dynamic.powerMW = 72;
+          }
         } else if (town.landmarkType === "airbase") {
           best.dynamic.powerMW = Math.max(best.dynamic.powerMW, 14);
         } else if (town.landmarkType === "wind") {
           best.dynamic.powerMW = Math.max(best.dynamic.powerMW, 8);
         }
       }
+    }
+
+    // Wire starting live transmission corridors (Deer Lake -> Corner Brook)
+    const deerLakeTile = townToTile.get("Deer Lake");
+    const cornerBrookTile = townToTile.get("Corner Brook");
+    if (deerLakeTile && cornerBrookTile) {
+      deerLakeTile.dynamic.powerMW = 25;   // Retains 25 MW locally
+      cornerBrookTile.dynamic.powerMW = 20; // Receives 20 MW over the Deer Lake line
+      deerLakeTile.dynamic.gridConnected = true;
+      cornerBrookTile.dynamic.gridConnected = true;
+
+      this.powerLinks.push({
+        id: "deer_lake_corner_brook",
+        name: "Deer Lake – Corner Brook 69kV Corridor",
+        fromTile: deerLakeTile,
+        toTile: cornerBrookTile,
+        transferMW: 20,
+        active: true,
+      });
     }
 
     return this.tiles;
@@ -312,13 +363,21 @@ export class HexGrid {
     };
   }
 
-  estimateRuralPopulation(q, r, owner, terrain, region, isCoastal, isOuterFog) {
+  estimateRuralPopulation(q, r, lat, owner, terrain, region, isCoastal, isOuterFog) {
     if (isOuterFog) return 0;
     const rand = seededNoise(q, r, 9);
+
+    // Far northern Labrador & Nunavik wilderness starts empty outside actual communities
+    if (lat > 54.6) return 0;
+    if (lat > 53.6) {
+      if (!isCoastal) return rand > 0.85 ? Math.round(4 + rand * 8) : 0;
+      return rand > 0.55 ? Math.round(6 + rand * 14) : 0;
+    }
+
     let base = isCoastal ? 45 + rand * 110 : 10 + rand * 40;
     if (region === "Avalon & Eastern NL") base *= 2.2;
     else if (region === "Prince Edward Island") base *= 2.0;
-    else if (terrain === "Subarctic Tundra") base *= 0.25;
+    else if (terrain === "Subarctic Tundra") base = 0;
     if (!owner && region !== "Halifax Exclusion Zone") base *= 0.65;
     return Math.round(base);
   }
