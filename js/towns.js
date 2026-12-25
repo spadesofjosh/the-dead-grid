@@ -2,26 +2,23 @@
  * Real-world towns, grouped metros, prioritized Northern Labrador communities,
  * and key strategic landmarks across the North Atlantic map.
  *
- * tier:
- *   1 = Major Metro / Strategic Capital
- *   2 = Regional Hub OR Northern Labrador Priority Community
- *   3 = Notable Town
- *   4 = Smaller Outport / Rural Town
- *
- * landmarkType (optional): 'dam' | 'airbase' | 'city' | 'mine' | 'outport' | 'port' | 'ruin' | 'wind'
+ * Optional flags:
+ *   bindSector: exact Sector N to bind to (auto-syncs coordinates for 3D marker & label)
+ *   forceOwner: guarantees starting polity ownership of the town's tile
  */
 export const TOWNS = [
   // ================= LABRADOR (NORTHERN & COASTAL PRIORITY) =================
   { name: "Nain", prov: "NL", lat: 56.54, lon: -61.69, tier: 2, priorityLab: true, pop: 780, landmarkType: "outport", note: "Cold-hardened capital of Nunatsiavut running off-grid micro-diesels." },
   { name: "Hopedale", prov: "NL", lat: 55.46, lon: -60.21, tier: 2, priorityLab: true, pop: 490, note: "Legislative seat of Nunatsiavut and key northern coastal relay." },
-  { name: "Natuashish", prov: "NL", lat: 55.91, lon: -61.18, tier: 2, priorityLab: true, pop: 640, landmarkType: "outport", note: "Fortified northern Innu stronghold bordering Nunatsiavut hunting grounds." },
+  { name: "Natuashish", prov: "NL", lat: 55.91, lon: -61.18, tier: 2, priorityLab: true, pop: 640, landmarkType: "outport", forceOwner: "innu", note: "Fortified northern Innu stronghold bordering Nunatsiavut hunting grounds." },
   { name: "Makkovik", prov: "NL", lat: 55.09, lon: -59.18, tier: 2, priorityLab: true, pop: 360, note: "Resilient Inuit coastal town with deep winter snowmobile links." },
   { name: "Postville", prov: "NL", lat: 54.91, lon: -59.78, tier: 2, priorityLab: true, pop: 210, note: "Sheltered Kaipokok Bay settlement guarding inland timber valleys." },
   { name: "Rigolet", prov: "NL", lat: 54.18, lon: -58.43, tier: 2, priorityLab: true, pop: 320, note: "Gateway of Hamilton Inlet connecting Lake Melville to the Labrador Sea." },
-  { name: "Happy Valley-Goose Bay", prov: "NL", lat: 53.30, lon: -60.36, tier: 1, priorityLab: true, pop: 1850, landmarkType: "airbase", note: "Seat of the 5-Wing Goose Bay Junta — the region's only defence-capable airbase." },
-  { name: "Sheshatshiu / North West River", prov: "NL", lat: 53.52, lon: -60.14, tier: 2, priorityLab: true, pop: 920, note: "Primary Innu interior anchor contesting the northern approaches of Lake Melville." },
-  { name: "Churchill Falls", prov: "NL", lat: 53.53, lon: -64.01, tier: 1, priorityLab: true, pop: 680, landmarkType: "dam", note: "5,428 MW pre-flare giant; CFL Co. technocrats fight to keep partial turbines alive." },
-  { name: "Muskrat Falls / Gull Island", prov: "NL", lat: 53.25, lon: -60.77, tier: 2, priorityLab: true, pop: 240, landmarkType: "dam", note: "Contested Lower Churchill hydro corridor between CLA crews and Innu scouts." },
+  { name: "Happy Valley-Goose Bay", prov: "NL", lat: 53.30, lon: -60.36, tier: 1, priorityLab: true, pop: 1850, landmarkType: "airbase", forceOwner: "cla", note: "Seat of the 5-Wing Goose Bay Junta — the region's only defence-capable airbase." },
+  { name: "Sheshatshiu / North West River", prov: "NL", lat: 53.52, lon: -60.14, tier: 2, priorityLab: true, pop: 920, forceOwner: "innu", note: "Primary Innu interior anchor contesting the northern approaches of Lake Melville." },
+  { name: "Churchill Falls", prov: "NL", lat: 53.53, lon: -64.01, tier: 1, priorityLab: true, pop: 680, landmarkType: "dam", forceOwner: "cla", note: "5,428 MW pre-flare giant; CFL Co. technocrats fight to keep partial turbines alive." },
+  { name: "Muskrat Falls", prov: "NL", lat: 53.25, lon: -60.77, tier: 2, priorityLab: true, pop: 240, landmarkType: "dam", note: "Lower Churchill hydroelectric station supplying limited emergency power near HV-GB." },
+  { name: "Gull Island", prov: "NL", lat: 52.97, lon: -61.40, bindSector: 540, tier: 2, priorityLab: true, pop: 85, landmarkType: "dam", note: "Unbuilt 2,250 MW hydro flashpoint contested between CFL Co. crews and Innu stewards." },
   { name: "Labrador West", prov: "NL", lat: 52.94, lon: -66.91, tier: 1, priorityLab: true, pop: 1750, metro: "Labrador City, Wabush", landmarkType: "mine", note: "Massive iron-ore pits & heavy rail depot anchoring the Iron Rail Syndicate." },
   { name: "Cartwright", prov: "NL", lat: 53.71, lon: -57.01, tier: 2, priorityLab: true, pop: 380, note: "Northernmost GTFC coastal outpost guarding Sandwich Bay." },
   { name: "Black Tickle", prov: "NL", lat: 53.46, lon: -55.79, tier: 3, priorityLab: true, pop: 140, note: "Exposed island outpost used as a GTFC watch station." },
@@ -32,8 +29,8 @@ export const TOWNS = [
 
   // ================= NEWFOUNDLAND (TOP ~25, METROS GROUPED) =================
   { name: "St. John's Metro", prov: "NL", lat: 47.56, lon: -52.71, tier: 1, pop: 5200, metro: "St. John's, Mount Pearl, Paradise, CBS, Torbay, PCSP", landmarkType: "city", note: "Government House capital of the Avalon Republic; premier hospitals but severe diesel shortage." },
-  { name: "Corner Brook", prov: "NL", lat: 48.95, lon: -57.95, tier: 1, pop: 1850, metro: "Corner Brook, Massey Drive, Pasadena", note: "Seat of the West Coast Federation; powered by Deer Lake hydro." },
-  { name: "Deer Lake", prov: "NL", lat: 49.17, lon: -57.43, tier: 2, pop: 760, landmarkType: "dam", note: "Compact, reliable hydro station keeping the West Coast Federation electrified." },
+  { name: "Corner Brook", prov: "NL", lat: 48.95, lon: -57.95, tier: 1, pop: 1850, metro: "Corner Brook, Massey Drive, Pasadena", note: "Seat of the West Coast Federation; fed directly by the Deer Lake transmission line." },
+  { name: "Deer Lake", prov: "NL", lat: 49.17, lon: -57.43, tier: 2, pop: 760, landmarkType: "dam", note: "Compact, reliable hydro station electrifying Deer Lake and Corner Brook." },
   { name: "Grand Falls-Windsor", prov: "NL", lat: 48.93, lon: -55.66, tier: 2, pop: 920, metro: "Grand Falls-Windsor, Bishop's Falls", landmarkType: "mine", note: "Ungoverned Central NL hub eyeing nearby gold veins and Exploits hydro." },
   { name: "Gander", prov: "NL", lat: 48.95, lon: -54.61, tier: 2, pop: 880, landmarkType: "airbase", note: "Runways occupied by a scrappy central Newfoundland military junta." },
   { name: "Bay Roberts / Carbonear", prov: "NL", lat: 47.64, lon: -53.25, tier: 2, pop: 1450, metro: "Bay Roberts, Carbonear, Harbour Grace, Spaniard's Bay" },
@@ -143,11 +140,12 @@ export const TOWNS = [
   { name: "Murdochville", prov: "QC", lat: 48.96, lon: -65.50, tier: 4, pop: 240, note: "Historic Gaspé copper-mining camp ripe for salvage." },
   { name: "Cap-aux-Meules", prov: "QC", lat: 47.38, lon: -61.85, tier: 2, pop: 680, metro: "Magdalen Islands", note: "Salt-mine monopoly hub of the Gulf Freeholders." },
   { name: "Port-Menier", prov: "QC", lat: 49.82, lon: -64.35, tier: 3, pop: 260, note: "Anticosti Island hunting outpost & lighthouse relay." },
-  { name: "Havre-Saint-Pierre", prov: "QC", lat: 50.24, lon: -63.60, tier: 3, pop: 440 },
-  { name: "Natashquan", prov: "QC", lat: 50.19, lon: -61.82, tier: 4, pop: 220 },
+  { name: "Havre-Saint-Pierre", prov: "QC", lat: 50.24, lon: -63.60, tier: 3, pop: 440, forceOwner: "gulf_freeholders", note: "Mingan shore port anchoring Gulf Freeholder trade across from Anticosti." },
+  { name: "Natashquan", prov: "QC", lat: 50.19, lon: -61.82, tier: 3, pop: 320, metro: "Natashquan, Nutashkuan", forceOwner: "innu", note: "Coastal Innu community linking the Gulf shore with interior Labrador." },
   { name: "Blanc-Sablon", prov: "QC", lat: 51.43, lon: -57.13, tier: 3, pop: 320 },
   { name: "Fermont", prov: "QC", lat: 52.79, lon: -67.08, tier: 3, pop: 580 },
-  { name: "Schefferville", prov: "QC", lat: 54.80, lon: -66.82, tier: 2, pop: 490, landmarkType: "mine", note: "Northern iron-rail terminus and subarctic mining outpost." },
+  { name: "Schefferville", prov: "QC", lat: 54.80, lon: -66.82, tier: 2, pop: 490, landmarkType: "mine", forceOwner: "iron_rail", note: "Northern iron-rail terminus and subarctic mining outpost." },
+  { name: "Kawawachikamach", prov: "QC", lat: 54.98, lon: -66.22, tier: 2, priorityLab: true, pop: 440, forceOwner: "innu", note: "Subarctic community near Schefferville contesting iron-trough access." },
   { name: "Forestville", prov: "QC", lat: 48.74, lon: -69.08, tier: 4, pop: 340 },
   { name: "Tadoussac / Escoumins", prov: "QC", lat: 48.15, lon: -69.72, tier: 3, pop: 410, metro: "Tadoussac, Les Escoumins, Sacré-Cœur" },
   { name: "Témiscouata-sur-le-Lac", prov: "QC", lat: 47.68, lon: -68.88, tier: 4, pop: 390 },
