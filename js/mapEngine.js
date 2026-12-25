@@ -12,7 +12,7 @@ export class MapEngine {
     this.grid = new HexGrid();
 
     this.layerMode = "political";
-    this.dayOfYear = 315; // Start in mid-November (Nov 11, 2042)
+    this.dayOfYear = 315;
     this.options = {
       showGrid: true,
       showLandmarks: true,
@@ -41,10 +41,11 @@ export class MapEngine {
     onProgress?.(82, "Generating internal tiles, towns & resource belts...");
     this.grid.buildFromDEM((wx, wz) => this.sampleElevation(wx, wz));
 
-    onProgress?.(90, "Building 3D topography, seasonal lighting & structures...");
+    onProgress?.(90, "Building 3D topography, grid lines & structures...");
     this.createOverlayCanvas();
     this.buildTerrainMesh();
     this.buildLandmarkAndTownModels();
+    this.buildPowerLines();
     this.buildMapLabels();
     this.setDayOfYear(this.dayOfYear);
     this.redrawOverlay();
@@ -93,7 +94,8 @@ export class MapEngine {
     this.raycaster = new THREE.Raycaster();
     this.pointer = new THREE.Vector2();
     this.landmarksGroup = new THREE.Group();
-    this.scene.add(this.landmarksGroup);
+    this.powerLinesGroup = new THREE.Group();
+    this.scene.add(this.landmarksGroup, this.powerLinesGroup);
   }
 
   loadImageCORS(url) {
@@ -198,7 +200,6 @@ export class MapEngine {
       onProgress?.(35 + (done / jobs.length) * 46, `Stitching satellite imagery (${done}/${jobs.length})...`);
     }
 
-    // Keep default NoColorSpace so ShaderMaterial receives true sRGB directly (fixes dark crushed map!)
     this.satTex = new THREE.CanvasTexture(canvas);
     this.satTex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
     this.satTex.needsUpdate = true;
@@ -253,7 +254,6 @@ export class MapEngine {
       uOverlayStrength: { value: 1.0 },
       uShowFog: { value: 1.0 },
       uTexel: { value: new THREE.Vector2(1 / this.demW, 1 / this.demH) },
-      // Dynamic Seasonal Lighting & Weather Uniforms
       uSunDir: { value: new THREE.Vector3(0.55, 0.78, 0.35).normalize() },
       uSunColor: { value: new THREE.Color(1.0, 0.96, 0.9) },
       uBrightness: { value: 1.25 },
@@ -307,10 +307,8 @@ export class MapEngine {
           float isLand = smoothstep(0.35, 0.65, hData.g);
           float depth = hData.b;
 
-          // Brighten raw satellite base gently so deep boreal forests show lush topographic detail
           vec3 satLifted = pow(max(sat, vec3(0.001)), vec3(0.86)) * 1.18;
 
-          // Topographic hillshade driven by dynamic seasonal sun direction
           float hL = texture2D(uHeightTex, vUv - vec2(uTexel.x, 0.0)).r;
           float hR = texture2D(uHeightTex, vUv + vec2(uTexel.x, 0.0)).r;
           float hD = texture2D(uHeightTex, vUv - vec2(0.0, uTexel.y)).r;
@@ -320,13 +318,11 @@ export class MapEngine {
           float ndl = max(dot(normal, normalize(uSunDir)), 0.0);
           float shade = (0.58 + ndl * 0.68) * uBrightness;
 
-          // Subtle autumn warmth in temperate latitudes
           float nPatch = noise(vUv * 18.0) * 0.14 + noise(vUv * 42.0) * 0.06;
           float temperateMask = (1.0 - smoothstep(0.45, 0.72, vUv.y)) * isLand;
           vec3 autumnTint = vec3(1.14, 0.96, 0.76);
           vec3 landBase = mix(satLifted, satLifted * autumnTint, uAutumnFactor * temperateMask * 0.65);
 
-          // Dynamic seasonal snow sweep (north-to-south + high elevations first)
           float snowScore = uWinterFactor * 1.12 + (vUv.y - 0.48) * 0.62 + h * 0.58 + nPatch;
           float snowMask = smoothstep(0.68, 0.98, snowScore) * isLand;
           vec3 snowAlbedo = vec3(0.78, 0.84, 0.90);
@@ -334,7 +330,6 @@ export class MapEngine {
 
           vec3 landCol = landBase * shade * uSunColor;
 
-          // Rich North Atlantic bathymetry + subtle winter sea-ice sheen in northern coastal waters
           vec3 deepOcean = vec3(0.07, 0.17, 0.29);
           vec3 shallowOcean = satLifted * vec3(0.78, 0.92, 1.06);
           vec3 oceanCol = mix(shallowOcean, deepOcean, clamp(depth * 0.68 + 0.14, 0.0, 0.78)) * (0.78 + 0.30 * uBrightness);
@@ -343,17 +338,14 @@ export class MapEngine {
           float seaIce = smoothstep(0.95, 1.28, iceScore) * (1.0 - isLand);
           oceanCol = mix(oceanCol, vec3(0.60, 0.72, 0.82), seaIce * 0.55);
 
-          // Crisp shoreline highlight
           float coastEdge = abs(isLand - 0.5);
           float shoreGlow = (1.0 - smoothstep(0.0, 0.48, coastEdge)) * 0.18;
           vec3 baseCol = mix(oceanCol, landCol, isLand) + vec3(shoreGlow * 0.65, shoreGlow * 0.85, shoreGlow);
 
-          // Blend political/data overlay strictly onto land pixels
           vec4 ov = texture2D(uOverlayTex, vUv);
           float ovAlpha = ov.a * uOverlayStrength * isLand;
           vec3 col = mix(baseCol, ov.rgb, ovAlpha);
 
-          // Organic outer Fog of War
           if (uShowFog > 0.5) {
             float n = noise(vUv * 12.0) * 0.045 + noise(vUv * 28.0) * 0.02;
             float fogW = 1.0 - smoothstep(0.04 + n, 0.22 + n, vUv.x);
@@ -374,24 +366,50 @@ export class MapEngine {
     this.scene.add(this.terrainMesh);
   }
 
-  /** Update dynamic sunlight, brightness, snow cover & autumn color for day of year (1-365) */
+  /** Render active high-voltage transmission corridors in 3D */
+  buildPowerLines() {
+    this.powerLinesGroup.clear();
+
+    for (const link of this.grid.powerLinks) {
+      const a = link.fromTile;
+      const b = link.toTile;
+      const ay = this.worldYForElevation(Math.max(10, this.sampleElevation(a.x, a.z))) + 1.5;
+      const by = this.worldYForElevation(Math.max(10, this.sampleElevation(b.x, b.z))) + 1.5;
+
+      const midX = (a.x + b.x) * 0.5;
+      const midZ = (a.z + b.z) * 0.5;
+      const midY = Math.max(ay, by) + 2.4;
+
+      const curve = new THREE.QuadraticBezierCurve3(
+        new THREE.Vector3(a.x, ay, a.z),
+        new THREE.Vector3(midX, midY, midZ),
+        new THREE.Vector3(b.x, by, b.z)
+      );
+
+      const tubeGeo = new THREE.TubeGeometry(curve, 18, 0.22, 6, false);
+      const tubeMat = new THREE.MeshBasicMaterial({
+        color: link.active ? 0x22d3ee : 0x64748b,
+        transparent: true,
+        opacity: 0.9,
+      });
+      this.powerLinesGroup.add(new THREE.Mesh(tubeGeo, tubeMat));
+    }
+  }
+
   setDayOfYear(day) {
     this.dayOfYear = ((day - 1) % 365 + 365) % 365 + 1;
-    const rad = ((this.dayOfYear - 35) / 365) * Math.PI * 2; // Peak winter ~Feb 4
-    const winterFactor = 0.5 + 0.5 * Math.cos(rad); // 1 = Feb, 0 = Aug
+    const rad = ((this.dayOfYear - 35) / 365) * Math.PI * 2;
+    const winterFactor = 0.5 + 0.5 * Math.cos(rad);
     const summerFactor = 1.0 - winterFactor;
 
-    // Autumn peaks around Oct 12 (day 285)
     const autDist = Math.abs(this.dayOfYear - 285);
     const autumnFactor = Math.max(0, 1 - autDist / 52);
 
-    // Sun altitude shifts high in summer, crisp low southern angle in winter
     const sunY = 0.46 + summerFactor * 0.48;
     const sunZ = 0.68 - summerFactor * 0.42;
     const sunX = 0.42 + autumnFactor * 0.28;
     const sunDir = new THREE.Vector3(sunX, sunY, sunZ).normalize();
 
-    // Brightness stays vivid & readable year-round, brighter in summer, crisper cool tone in winter
     const brightness = 0.94 + summerFactor * 0.34 - autumnFactor * 0.06;
 
     const r = 0.96 + summerFactor * 0.08 + autumnFactor * 0.12;
@@ -406,7 +424,6 @@ export class MapEngine {
       this.terrainUniforms.uAutumnFactor.value = autumnFactor;
     }
 
-    // Match 3D structure lighting to terrain
     this.sunLight.position.copy(sunDir).multiplyScalar(320);
     this.sunLight.color.setRGB(Math.min(1, r), Math.min(1, g), Math.min(1, b));
     this.sunLight.intensity = 1.15 + summerFactor * 0.55;
@@ -527,14 +544,13 @@ export class MapEngine {
 
     if (this.layerMode === "resources") {
       const res = tile.dynamic.resources;
-      // Distinct, unambiguous colors (Gold ONLY means high Gold veins!)
-      if (tile.dynamic.powerMW > 0) return "rgba(34, 211, 238, 0.68)";  // Bright Cyan: Active Power Grid
-      if (res.gold >= 50) return "rgba(245, 192, 46, 0.72)";            // True Gold: High Gold Veins
-      if (res.iron >= 50) return "rgba(217, 102, 52, 0.68)";            // Deep Rust: Specific Iron Belt
-      if (res.coal >= 50) return "rgba(224, 68, 68, 0.68)";             // Crimson: Coal Seams
-      if (res.hydro >= 65) return "rgba(59, 130, 246, 0.62)";           // Deep Azure: Major Hydro Basin
-      if (res.copper >= 65) return "rgba(240, 140, 48, 0.60)";          // Copper Orange: Tech Salvage
-      if (res.arable >= 70) return "rgba(92, 196, 82, 0.54)";           // Lush Green: Prime Farmland
+      if (tile.dynamic.powerMW > 0) return "rgba(34, 211, 238, 0.68)";
+      if (res.gold >= 50) return "rgba(245, 192, 46, 0.72)";
+      if (res.iron >= 50) return "rgba(217, 102, 52, 0.68)";
+      if (res.coal >= 50) return "rgba(224, 68, 68, 0.68)";
+      if (res.hydro >= 65) return "rgba(59, 130, 246, 0.62)";
+      if (res.copper >= 65) return "rgba(240, 140, 48, 0.60)";
+      if (res.arable >= 70) return "rgba(92, 196, 82, 0.54)";
       return "rgba(15, 24, 34, 0.08)";
     }
     return null;
@@ -565,9 +581,10 @@ export class MapEngine {
           new THREE.MeshStandardMaterial({ color: 0xd8e2ec, roughness: 0.5 })
         );
         wall.position.y = 0.7;
+        const isDormant = t.name.includes("Bay d'Espoir") || t.name.includes("Gull Island");
         const glow = new THREE.Mesh(
           new THREE.SphereGeometry(0.52, 10, 10),
-          new THREE.MeshBasicMaterial({ color: 0x22d3ee })
+          new THREE.MeshBasicMaterial({ color: isDormant ? 0x64748b : 0x22d3ee })
         );
         glow.position.y = 1.95;
         g.add(wall, glow);
@@ -621,7 +638,6 @@ export class MapEngine {
         top.position.y = 1.9;
         g.add(post, top);
       } else {
-        // Compact 3D marker for regular towns (slightly taller for Tier 1/2)
         const scale = t.tier === 1 ? 1.55 : t.tier === 2 ? 1.15 : t.tier === 3 ? 0.85 : 0.65;
         const m = new THREE.Mesh(townDotGeo, t.priorityLab ? labTownMat : townMat);
         m.scale.set(scale, scale, scale);
@@ -633,15 +649,10 @@ export class MapEngine {
     }
   }
 
-  /**
-   * Build prioritized label registry with screen-space AABB collision rejection
-   * so town names NEVER overlap regional power names or each other.
-   */
   buildMapLabels() {
     this.labelsLayer.innerHTML = "";
     this.labelElements = [];
 
-    // Tier 1: Regional Power titles (use explicit non-overlapping labelPos, fade out on close zoom)
     for (const f of Object.values(FACTIONS)) {
       const anchor = f.labelPos || f.capital;
       const { x, z } = latLonToWorld(anchor.lat, anchor.lon);
@@ -657,7 +668,7 @@ export class MapEngine {
         el,
         kind: "faction",
         priority: 100,
-        minDist: 78,  // Gracefully hand off to towns when zoomed close
+        minDist: 78,
         maxDist: 620,
         estW: f.shortName.length * 7.8 + 16,
         estH: 22,
@@ -665,7 +676,6 @@ export class MapEngine {
       });
     }
 
-    // Tier 2–4: Towns & Strategic Landmarks
     for (const t of TOWNS) {
       const { x, z } = latLonToWorld(t.lat, t.lon);
       const y = this.worldYForElevation(Math.max(8, this.sampleElevation(x, z))) + (t.landmarkType ? 2.5 : 1.4);
@@ -680,7 +690,6 @@ export class MapEngine {
       el.textContent = t.name;
       this.labelsLayer.appendChild(el);
 
-      // Give Northern Labrador communities higher visibility & priority as requested
       let priority = 35;
       let maxDist = 115;
       if (isLandmark || t.tier === 1) {
@@ -709,7 +718,6 @@ export class MapEngine {
       });
     }
 
-    // Highest priority placed first during collision check
     this.labelElements.sort((a, b) => b.priority - a.priority);
   }
 
@@ -724,7 +732,7 @@ export class MapEngine {
     const h = this.container.clientHeight;
     const camDist = this.camera.position.distanceTo(this.controls.target);
 
-    const placed = []; // Array of { x1, y1, x2, y2 }
+    const placed = [];
     const padX = 6;
     const padY = 4;
 
@@ -765,7 +773,6 @@ export class MapEngine {
       item.el.style.left = `${sx}px`;
       item.el.style.top = `${sy}px`;
 
-      // Smooth fade when faction labels approach close-zoom handoff
       if (item.kind === "faction" && camDist < 105) {
         item.el.style.opacity = String(Math.max(0, (camDist - 78) / 27));
       } else {
@@ -782,7 +789,10 @@ export class MapEngine {
   setOption(key, val) {
     this.options[key] = val;
     if (key === "showGrid") this.redrawOverlay();
-    if (key === "showLandmarks") this.landmarksGroup.visible = val;
+    if (key === "showLandmarks") {
+      this.landmarksGroup.visible = val;
+      this.powerLinesGroup.visible = val;
+    }
     if (key === "showFog") this.terrainUniforms.uShowFog.value = val ? 1.0 : 0.0;
   }
 
